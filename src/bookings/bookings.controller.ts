@@ -10,110 +10,100 @@ import {
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
+  ApiBearerAuth,
   ApiConflictResponse,
   ApiCreatedResponse,
+  ApiForbiddenResponse,
   ApiNoContentResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
   ApiParam,
+  ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
+import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import { Public } from '../auth/decorators/public.decorator';
+import { Roles } from '../auth/decorators/roles.decorator';
+import type { AuthUser } from '../auth/types/auth-user';
 import { parseUuidPipe } from '../common/pipes/parse-uuid.pipe';
 import { ErrorResponseDto } from '../common/dto/error-response.dto';
 import { BookingsService } from './bookings.service';
 import { CreateBookingDto } from './dto/create-booking.dto';
 import { Booking, SeatStatus } from './entities/booking.entity';
-
-/**
- * Routes that read or change bookings. The paths under /showings/:id live here
- * because they depend on booking state; BookingsModule depends on
- * ShowingsModule, not the other way round.
- */
 @ApiTags('bookings')
+@ApiBearerAuth()
 @Controller()
 export class BookingsController {
   constructor(private readonly bookingsService: BookingsService) {}
-
   @Get('bookings')
-  @ApiOperation({ summary: 'Усі бронювання' })
+  @Roles('admin')
+  @ApiOperation({ summary: 'Усі бронювання (адміністратор)' })
   @ApiOkResponse({ type: [Booking] })
+  @ApiResponse({ status: 401, description: 'Потрібна автентифікація' })
+  @ApiForbiddenResponse({ description: 'Потрібна роль адміністратора' })
   findAll(): Promise<Booking[]> {
     return this.bookingsService.findAll();
   }
-
+  @Public()
   @Get('showings/:id/seats')
   @ApiTags('showings')
-  @ApiOperation({ summary: 'Схема залу для сеансу: усі місця та їхній стан' })
-  @ApiParam({ name: 'id', format: 'uuid', description: 'id сеансу' })
+  @ApiOperation({ summary: 'Схема залу для сеансу' })
+  @ApiParam({ name: 'id', format: 'uuid' })
   @ApiOkResponse({ type: [SeatStatus] })
-  @ApiBadRequestResponse({
-    type: ErrorResponseDto,
-    description: 'id не є UUID',
-  })
-  @ApiNotFoundResponse({
-    type: ErrorResponseDto,
-    description: 'Сеанс не знайдено',
-  })
+  @ApiBadRequestResponse({ type: ErrorResponseDto })
+  @ApiNotFoundResponse({ type: ErrorResponseDto })
   getSeats(@Param('id', parseUuidPipe) id: string): Promise<SeatStatus[]> {
     return this.bookingsService.getSeatMap(id);
   }
-
   @Post('showings/:id/bookings')
-  @ApiOperation({ summary: 'Забронювати одне або кілька місць на сеанс' })
-  @ApiParam({ name: 'id', format: 'uuid', description: 'id сеансу' })
-  @ApiCreatedResponse({ type: Booking, description: 'Бронювання створено' })
-  @ApiBadRequestResponse({
-    type: ErrorResponseDto,
-    description:
-      'seats порожній; елемент без row або seat; місце повторюється; місця немає в залі; id не є UUID',
+  @ApiOperation({
+    summary: 'Забронювати місця від імені поточного користувача',
   })
-  @ApiNotFoundResponse({
-    type: ErrorResponseDto,
-    description: 'Сеанс не знайдено',
-  })
-  @ApiConflictResponse({
-    type: ErrorResponseDto,
-    description:
-      'Хоча б одне місце вже заброньоване; жодне місце з запиту не бронюється',
-  })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiCreatedResponse({ type: Booking })
+  @ApiResponse({ status: 401, description: 'Потрібна автентифікація' })
+  @ApiConflictResponse({ type: ErrorResponseDto })
   create(
     @Param('id', parseUuidPipe) id: string,
-    @Body() createBookingDto: CreateBookingDto,
+    @Body() dto: CreateBookingDto,
+    @CurrentUser() user: AuthUser,
   ): Promise<Booking> {
-    return this.bookingsService.create(id, createBookingDto);
+    return this.bookingsService.create(id, dto, user.id);
   }
-
   @Get('showings/:id/bookings')
-  @ApiOperation({ summary: 'Бронювання сеансу' })
-  @ApiParam({ name: 'id', format: 'uuid', description: 'id сеансу' })
+  @Roles('admin')
+  @ApiOperation({ summary: 'Бронювання сеансу (адміністратор)' })
+  @ApiParam({ name: 'id', format: 'uuid' })
   @ApiOkResponse({ type: [Booking] })
-  @ApiBadRequestResponse({
-    type: ErrorResponseDto,
-    description: 'id не є UUID',
-  })
-  @ApiNotFoundResponse({
-    type: ErrorResponseDto,
-    description: 'Сеанс не знайдено',
-  })
+  @ApiResponse({ status: 401, description: 'Потрібна автентифікація' })
+  @ApiForbiddenResponse({ description: 'Потрібна роль адміністратора' })
   findByShowing(@Param('id', parseUuidPipe) id: string): Promise<Booking[]> {
     return this.bookingsService.findByShowing(id);
   }
-
+  @Get('bookings/my')
+  @ApiOperation({ summary: 'Мої бронювання з деталями сеансів' })
+  @ApiOkResponse({ type: [Booking] })
+  @ApiResponse({ status: 401, description: 'Потрібна автентифікація' })
+  findMine(@CurrentUser() user: AuthUser): Promise<Booking[]> {
+    return this.bookingsService.findMine(user.id);
+  }
   @Delete('bookings/:id')
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Скасувати бронювання (звільняє місця)' })
-  @ApiParam({ name: 'id', format: 'uuid', description: 'id бронювання' })
-  @ApiNoContentResponse({ description: 'Бронювання скасовано, тіло порожнє' })
-  @ApiBadRequestResponse({
-    type: ErrorResponseDto,
-    description: 'id не є UUID',
+  @ApiOperation({
+    summary: 'Скасувати власне бронювання (адміністратор може будь-яке)',
   })
-  @ApiNotFoundResponse({
-    type: ErrorResponseDto,
-    description: 'Бронювання не знайдено',
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiNoContentResponse()
+  @ApiResponse({ status: 401, description: 'Потрібна автентифікація' })
+  @ApiForbiddenResponse({
+    description: 'Бронювання належить іншому користувачу',
   })
-  remove(@Param('id', parseUuidPipe) id: string): Promise<void> {
-    return this.bookingsService.remove(id);
+  @ApiNotFoundResponse({ type: ErrorResponseDto })
+  remove(
+    @Param('id', parseUuidPipe) id: string,
+    @CurrentUser() user: AuthUser,
+  ): Promise<void> {
+    return this.bookingsService.remove(id, user);
   }
 }

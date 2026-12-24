@@ -1,181 +1,105 @@
-# Cinema API — ДЗ 2 (NestJS + PostgreSQL + TypeORM)
+# Cinema API — ДЗ №4
 
-REST API кінотеатру: фільми, зали, сеанси та бронювання місць. Це окреме продовження [ДЗ 1](https://github.com/W33nDen/cinema-api-hw1): попередній репозиторій не змінюється. Дані зберігаються в PostgreSQL; масивів-сховищ у сервісах немає.
-
-Головні зміни: схема створюється оборотними міграціями, список сеансів фільтрується й розбивається на сторінки в SQL, а бронювання та всі його місця записуються однією транзакцією. Унікальний індекс БД не дозволяє двічі забронювати те саме місце, зокрема одночасними запитами.
+NestJS REST API кінотеатру з PostgreSQL, TypeORM migrations, JWT access authentication, opaque refresh-token rotation, ролями `user`/`admin` і транзакційним бронюванням місць. Це продовження HW2: база залишається міграційною, але тепер керування та бронювання захищені автентифікацією.
 
 ## Швидкий запуск
 
-Потрібні Node.js 22.13+ та Docker із Docker Compose v2.
+Потрібні Node.js 22.13+ і Docker Compose v2.
 
 ```bash
-# 1. Встановити точні версії залежностей
 npm ci
+cp .env.example .env                 # відредагуйте локальні значення
 
-# 2. Створити локальну конфігурацію
-cp .env.example .env
-
-# 3. Підняти PostgreSQL (дані зберігаються в Docker volume)
 docker compose up -d --wait
-
-# 4. Створити схему виключно міграціями
 npm run migration:run
-
-# 5. Додати демонстраційні дані
-npm run seed
-
-# 6. Запустити API в режимі розробки
+npm run seed                          # створює admin + demo data
 npm run start:dev
 ```
 
-Після запуску: API — <http://localhost:3000>, Swagger UI — <http://localhost:3000/docs>, OpenAPI JSON — <http://localhost:3000/docs-json>.
+API: <http://localhost:3000>; Swagger UI: <http://localhost:3000/docs>; OpenAPI JSON: <http://localhost:3000/docs-json>.
+`npm run seed` запускається тільки після міграцій. Він безпечно повторюється: використовує стабільні UUID, `ON CONFLICT DO NOTHING`, не очищує й не перезаписує сторонні записи, а пароль адміністратора зберігає лише як bcrypt-хеш. На порожній базі створюються два фільми, два зали, чотири сеанси на чотири різні майбутні UTC-дати та одне бронювання адміністратора.
 
-Для зупинки бази без втрати даних: `docker compose down`. Команда `docker compose down -v` **видаляє всі дані** й потрібна лише для навмисного початку з порожньої бази.
+Зупинка без втрати даних: `docker compose down`. `docker compose down -v` видаляє volume і всі дані.
 
 ## Конфігурація
 
-Приклад `.env` (повний зразок також у [`.env.example`](.env.example)):
+Повний безпечний шаблон — у [`.env.example`](.env.example). Не комітьте `.env` і не використовуйте навчальні значення в production.
 
-```dotenv
-PORT=3000
-NODE_ENV=development
-DB_HOST=localhost
-DB_PORT=5432
-DB_USERNAME=cinema
-DB_PASSWORD=cinema_password
-DB_DATABASE=cinema
-```
+| Змінна | Призначення |
+| --- | --- |
+| `PORT`, `NODE_ENV` | порт і режим NestJS |
+| `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`, `DB_DATABASE` | PostgreSQL |
+| `JWT_SECRET` | секрет підпису JWT; задайте довгий випадковий рядок |
+| `ACCESS_TOKEN_TTL_MINUTES` | час життя access token у хвилинах |
+| `REFRESH_TOKEN_TTL_DAYS` | час життя refresh token у днях |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | локальні seed-облікові дані адміністратора |
 
-| Змінна | Призначення | Обмеження |
-| --- | --- | --- |
-| `PORT` | Порт API | ціле число 1–65535, типово 3000 |
-| `NODE_ENV` | Режим застосунку | `development`, `production`, `test` |
-| `DB_HOST` | Адреса PostgreSQL | обов'язковий непорожній рядок |
-| `DB_PORT` | Порт PostgreSQL | обов'язкове ціле число 1–65535 |
-| `DB_USERNAME` | Користувач БД | обов'язковий непорожній рядок |
-| `DB_PASSWORD` | Пароль БД | обов'язковий непорожній рядок |
-| `DB_DATABASE` | Назва БД | обов'язковий непорожній рядок |
+`ADMIN_PASSWORD` ніколи не виводиться в лог і не зберігається у відкритому вигляді. Після seed логін виконується цими значеннями. Змініть їх у власному `.env`; реальні секрети не додавайте до репозиторію.
 
-`ConfigModule` завантажує `.env` і перевіряє клас `EnvironmentVariables` декораторами `class-validator`. Якщо обов'язкового параметра немає або він некоректний, застосунок не запускається. NestJS отримує налаштування через `ConfigService`; CLI використовує ту саму валідацію. Змінні оболонки мають пріоритет над `.env`. Демонстраційний пароль призначений лише для локальної навчальної бази; для інших середовищ задайте власні значення.
-
-`.env`, `node_modules`, `dist` і `coverage` не потрапляють у Git. Файл Compose використовує ті самі `DB_USERNAME`, `DB_PASSWORD`, `DB_DATABASE` та `DB_PORT`. Якщо на вашому комп'ютері порт 5432 зайнятий, змініть `DB_PORT`, наприклад на 5433.
-
-## Міграції та демонстраційні дані
+## Міграції та seed
 
 ```bash
-npm run migration:show     # стан міграцій
-npm run migration:run      # застосувати всі ще не виконані міграції
-npm run migration:revert   # відкотити останню міграцію
-npm run seed              # ідемпотентне засівання
+npm run migration:show
+npm run migration:run
+npm run seed
+npm run migration:revert       # лише на disposable/test DB
 ```
 
-`src/database` містить окреме джерело даних для TypeORM CLI та всі міграції. `synchronize` вимкнено. UUID генеруються PostgreSQL через `gen_random_uuid()`, налаштовано `uuidExtension: 'pgcrypto'`.
+Міграції — єдине джерело схеми; `synchronize` не використовується. Seed не видаляє дані користувача. На кожному запуску він upsert-ить лише адресу `ADMIN_EMAIL` (роль гарантується як `admin`) і створює демонстраційні записи за своїми стабільними ідентифікаторами. Для повторного seed майбутні дати обчислюються від поточної дати, тому не застарівають.
 
-Кожна міграція має `up` і `down`. Застосовану міграцію не редагують: наступну зміну схеми оформлюють новою. Відкат початкової міграції видаляє її таблиці **разом із даними**; перевіряти відкат слід на окремій тестовій базі.
+## Автентифікація та авторизація
 
-[`src/seed.ts`](src/seed.ts) додає щонайменше два фільми, два зали, чотири сеанси в різні дати та одне бронювання з місцями. Скрипт запускається після міграцій, використовує стабільні UUID та одну транзакцію: повторний запуск не створює дублікатів і не очищує користувацькі записи.
+1. `POST /auth/login` з `{"email":"...","password":"..."}` повертає JWT access token і opaque refresh token.
+2. Передавайте access token як `Authorization: Bearer <accessToken>`.
+3. `POST /auth/refresh` приймає `{"refreshToken":"..."}` і ротує opaque refresh token. Старий токен після успішної ротації вважається використаним.
+4. `POST /auth/logout` вимагає access bearer і приймає той самий body; він відкликає refresh token лише для поточного користувача.
+5. `GET /auth/me` повертає поточного користувача.
 
-Для production-запуску:
+Помилки логіну навмисно не розрізняють невідомий email і неправильний пароль. Невідомий або повторно використаний refresh token відхиляється з `401`; прострочений токен також відхиляється, але цей локальний REST Client сценарій не називає довільний fixture простроченим. Доступ до адміністративних операцій (`POST/PATCH/DELETE /films`, `POST/DELETE /halls`, `POST /showings`, `GET /showings/:id/bookings`, `GET /bookings`) вимагає ролі `admin`; звичайний користувач отримує `403`. Створення й скасування власного бронювання вимагає автентифікації; чуже бронювання не можна скасувати.
 
-```bash
-npm run build
-npm run start:prod
-```
+## Маршрути
 
-Перед запуском production-застосунку міграції потрібно застосувати окремо; сам запуск API схему не створює і не змінює.
-
-## API
-
-| Метод | Маршрут | Опис | Коди |
+| Метод | Маршрут | Доступ | Основні відповіді |
 | --- | --- | --- | --- |
-| POST | `/films` | Створити фільм | 201, 400 |
-| GET | `/films` | Усі фільми | 200 |
-| GET | `/films/:id` | Фільм за UUID | 200, 400, 404 |
-| PATCH | `/films/:id` | Частково оновити фільм | 200, 400, 404 |
-| DELETE | `/films/:id` | Видалити фільм без сеансів | 204, 400, 404, 409 |
-| POST | `/halls` | Створити зал | 201, 400, 409 |
-| GET | `/halls` | Усі зали | 200 |
-| GET | `/halls/:id` | Зал і обчислена схема місць | 200, 400, 404 |
-| DELETE | `/halls/:id` | Видалити зал без сеансів | 204, 400, 404, 409 |
-| POST | `/showings` | Створити сеанс | 201, 400 |
-| GET | `/showings` | Фільтри, сортування, пагінація | 200, 400 |
-| GET | `/showings/:id` | Сеанс із назвами фільму й залу | 200, 400, 404 |
-| GET | `/showings/:id/seats` | Місця з ознакою `isBooked` | 200, 400, 404 |
-| POST | `/showings/:id/bookings` | Атомарно забронювати місця | 201, 400, 404, 409 |
-| GET | `/showings/:id/bookings` | Бронювання сеансу | 200, 400, 404 |
-| GET | `/bookings` | Усі бронювання | 200 |
-| DELETE | `/bookings/:id` | Скасувати бронювання | 204, 400, 404 |
+| POST | `/auth/register` | public | 201, 400, 409 |
+| POST | `/auth/login` | public | 200, 400, 401 |
+| POST | `/auth/refresh` | public | 200, 400, 401 |
+| POST | `/auth/logout` | bearer | 204, 400, 401, 404 |
+| GET | `/auth/me` | bearer | 200, 401 |
+| POST/PATCH/DELETE | `/films`, `/films/:id` | admin | 201/200/204, 400, 403, 404, 409 |
+| GET | `/films`, `/films/:id` | public | 200, 400, 404 |
+| POST/DELETE | `/halls`, `/halls/:id` | admin | 201/204, 400, 403, 404, 409 |
+| GET | `/halls`, `/halls/:id` | public | 200, 400, 404 |
+| POST | `/showings` | admin | 201, 400, 403 |
+| GET | `/showings`, `/showings/:id` | public | 200, 400, 404 |
+| GET | `/showings/:id/seats` | public | 200, 400, 404 |
+| POST | `/showings/:id/bookings` | bearer | 201, 400, 401, 404, 409 |
+| DELETE | `/bookings/:id` | bearer/owner or admin | 204, 400, 401, 403, 404 |
+| GET | `/bookings` | admin | 200, 401, 403 |
+| GET | `/showings/:id/bookings` | admin | 200, 401, 403, 404 |
+| GET | `/bookings/my` | bearer | 200, 401 |
 
-Усі попередні форми запитів і відповідей з ДЗ 1 збережено, **крім відповіді списку сеансів**.
+Public reads are `GET /films`, `GET /films/:id`, `GET /halls`, `GET /halls/:id`, `GET /showings`, `GET /showings/:id`, and `GET /showings/:id/seats`. Showing filters remain `filmId`, `date` (UTC `YYYY-MM-DD`), `page`, `limit`, and `sort`.
 
-### Пагінація, фільтри та сортування сеансів
+## Формат помилок
 
-```http
-GET /showings?filmId=<UUID>&date=2030-01-15&page=1&limit=20&sort=asc
-```
+Глобальний фільтр повертає JSON `{statusCode, timestamp, path, message, error}`. Валідація може мати масив `message`. Неочікувані помилки мають 500 із загальним повідомленням; SQL і секрети не потрапляють у відповідь.
 
-Усі query-параметри необов'язкові:
+`requests.http` містить позитивні запити та representative cases із route spec: invalid email, short password, duplicate email, ignored registration role, indistinguishable bad login, unknown/reused refresh, logout without/invalid bearer and wrong-owner refresh, `/me` 401, admin 403, unauthenticated/other-user booking failures, 404, showing validation/filter errors, booking conflicts, and HW2 regression cases. VS Code REST Client captures IDs, the registered email, and tokens from named responses; ручні resource UUID/token не потрібні. Усі запити розділені власними `###` markers і виконуються зверху вниз.
 
-| Параметр | Значення | Якщо не передано |
-| --- | --- | --- |
-| `filmId` | UUID фільму | усі фільми |
-| `date` | реальна дата `YYYY-MM-DD`, доба за UTC | усі дати |
-| `page` | ціле число від 1 | 1 |
-| `limit` | ціле число 1–100 | 20 |
-| `sort` | `asc` або `desc` за часом початку | `asc` |
+## Що змінилося порівняно з HW2
 
-Приклад відповіді:
+HW2 мав публічне керування та бронювання. HW4 додає users, bcrypt password hashing, JWT access tokens, opaque refresh-token rotation, logout/revocation, `GET /auth/me`, ownership бронювання, role guard для admin routes, `/bookings/my`, seed admin account і захищені REST examples. Міграції, PostgreSQL constraints, UTC schedule filtering та транзакційне бронювання з HW2 збережено.
 
-```json
-{
-  "items": [
-    {
-      "id": "00000000-0000-4000-8000-000000000001",
-      "filmTitle": "Земля",
-      "hallName": "Зал 1",
-      "startsAt": "2030-01-15T18:00:00.000Z",
-      "price": 12500
-    }
-  ],
-  "total": 1,
-  "page": 1,
-  "limit": 20
-}
-```
+## Вправи для перевірки
 
-`total` — кількість усіх записів після фільтрів, а не довжина поточної сторінки. Для порожньої або завеликої сторінки `items` дорівнює `[]`. За однакового часу початку додаткове сортування — `id ASC`, також при `sort=desc`. Фільтри поєднуються через AND. `QueryBuilder` виконує JOIN, WHERE, ORDER BY, OFFSET/LIMIT і підрахунок у PostgreSQL; завантаження всього розкладу з подальшим обрізанням масиву немає.
-
-Неправильна дата, нецілі/поза межами `page` чи `limit`, інше значення `sort` або невідомий query-параметр дають **400**. `startsAt` приймає ISO 8601 у майбутньому; без часового зсуву час вважається UTC. У відповідях час завжди нормалізовано до UTC.
-
-### Правила бронювання та цілісності
-
-Ціни — цілі числа в копійках: 125 грн = `12500`; `totalPrice = price × кількість місць`. Сума має вміщуватися в PostgreSQL `integer`.
-
-Бронювання приймає `{"seats":[{"row":1,"seat":2}]}`. Порожній список, повтор одного місця або місце поза залом дають **400**. Якщо хоча б одне місце зайняте — **409**, і не зберігаються ні бронювання, ні жодне нове місце.
-
-Сервіс записує `bookings` і всі `booking_seats` через transaction-scoped `EntityManager` в одній транзакції `DataSource`. Унікальний індекс `(showing_id, row, seat)` гарантує захист і при конкурентних запитах. Помилка PostgreSQL `23505` перетворюється на зрозумілу **409** без SQL-тексту. Видалення бронювання запускає `ON DELETE CASCADE` для його місць: вони знову доступні.
-
-Зали мають унікальну назву без урахування регістру та пробілів по краях. Фільм/зал із будь-яким сеансом видалити не можна — **409**. Зовнішні ключі не дозволяють каскадно знищити сеанси разом із фільмом чи залом.
-
-### Формат помилок
-
-Глобальний фільтр повертає один формат; `message` — рядок або масив повідомлень валідації:
-
-```json
-{
-  "statusCode": 400,
-  "timestamp": "2026-11-12T11:00:00.000Z",
-  "path": "/showings?page=0",
-  "message": ["page має бути не менше 1"],
-  "error": "Bad Request"
-}
-```
-
-Неочікувані внутрішні помилки повертають **500** із загальним повідомленням, не розкриваючи деталей БД. Деталі залишаються лише в серверному журналі.
+- Перевірити, що повторний `npm run seed` не створює дублікати й не змінює чужі записи.
+- Перевірити, що access token не приймається після expiry, а refresh rotation не приймає старий token вдруге (`401`).
+- Увійти як звичайний користувач і перевірити `403` на admin route та `403` при скасуванні чужого booking.
+- Запустити два паралельні booking-запити на те саме місце: лише один має завершитися успішно.
+- Перевірити фільтри showings, неправильні UUID/date/page/limit/sort, FK `404` та конфлікти видалення `409`.
 
 ## Перевірка
-
-[`requests.http`](requests.http) містить запит до кожного маршруту та всі описані випадки помилок. Виконуйте зверху вниз у VS Code REST Client: ідентифікатори беруться зі змінних відповідей, вручну підставляти UUID не потрібно. Для залів використано часові мітки в назвах, тому перевірку можна повторювати без очищення бази.
 
 ```bash
 npm run build
@@ -183,31 +107,4 @@ npm run lint
 npm test -- --runInBand
 ```
 
-Для інтеграційних тестів створіть **окрему** порожню базу:
-
-```bash
-docker compose exec postgres createdb -U cinema cinema_test
-npm run test:e2e
-```
-
-Якщо база вже існує, повторювати `createdb` не потрібно. Тести самі застосовують міграції й очищують тільки `cinema_test`. За потреби задайте `TEST_DB_DATABASE=інша_назва_test`; назва обов'язково має закінчуватися на `_test`, інакше очищення заборонено. Параметри підключення беруться з локального `.env`.
-
-E2E-перевірки використовують реальну PostgreSQL: попередні маршрути, валідацію, пагінацію та стабільне сортування, UTC-фільтр, конфлікти FK, відкат бронювання, два паралельні запити на те саме місце, каскадне звільнення місць, збереження даних після перезапуску та Swagger-контракт нової відповіді.
-
-## Структура
-
-```text
-src/
-├── app.module.ts                 # ConfigModule, DatabaseModule, доменні модулі
-├── main.ts                       # ValidationPipe, HttpExceptionFilter, Swagger
-├── config/environment-variables.ts
-├── database/                     # спільні налаштування, CLI DataSource, міграції
-├── seed.ts                       # повторюване засівання без дублікатів
-├── common/                       # помилки, UUID/date-утиліти, валідатори
-├── films/                        # TypeORM-сутність, репозиторій, DTO, контролер
-├── halls/                        # TypeORM-сутність; місця обчислюються з розміру залу
-├── showings/                     # сутність, QueryBuilder, пагінована відповідь
-└── bookings/                     # Booking + BookingSeat, транзакції та схема місць
-```
-
-TypeORM-сутності розміщені в `entities` своїх доменних модулів; вони відокремлені від Swagger-моделей відповіді. Модулі підключають репозиторії через `TypeOrmModule.forFeature`, сервіси містять бізнес-правила, а контролери — маршрути та документацію. Схема має п'ять таблиць; `booking_seats` зберігає кожне зайняте місце окремим рядком. Циклічних залежностей і `forwardRef` немає.
+Для локальної перевірки REST Client спочатку виконайте команди з розділу «Швидкий запуск», переконайтеся, що API слухає `http://localhost:3000`, а в `.env` задані `ADMIN_EMAIL` і `ADMIN_PASSWORD`; після цього відкрийте `requests.http` у VS Code REST Client та виконайте запити згори вниз. Для e2e використовуйте окрему базу, що закінчується на `_test`; не запускайте destructive migration tests на робочому `.env`.

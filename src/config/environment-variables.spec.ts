@@ -8,6 +8,9 @@ const validEnvironment = {
   DB_USERNAME: 'cinema',
   DB_PASSWORD: 'cinema_password',
   DB_DATABASE: 'cinema_test',
+  JWT_SECRET: 'test-secret',
+  ACCESS_TOKEN_TTL_MINUTES: '15',
+  REFRESH_TOKEN_TTL_DAYS: '30',
 };
 
 describe('Environment configuration', () => {
@@ -17,6 +20,9 @@ describe('Environment configuration', () => {
       NODE_ENV: 'test',
       DB_PORT: 5432,
       DB_DATABASE: 'cinema_test',
+      ACCESS_TOKEN_TTL_MINUTES: 15,
+      REFRESH_TOKEN_TTL_DAYS: 30,
+      JWT_SECRET: 'test-secret',
     });
   });
 

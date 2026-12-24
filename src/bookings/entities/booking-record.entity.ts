@@ -15,6 +15,9 @@ export class BookingEntity {
   @PrimaryGeneratedColumn('uuid', { name: 'id' })
   id!: string;
 
+  @Column({ name: 'user_id', type: 'uuid' })
+  userId!: string;
+
   @Column({ name: 'showing_id', type: 'uuid' })
   showingId!: string;
 

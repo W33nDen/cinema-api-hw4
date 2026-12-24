@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { plainToInstance } from 'class-transformer';
 import {
   IsEnum,
+  IsOptional,
   IsInt,
   IsNotEmpty,
   IsString,
@@ -45,6 +46,11 @@ export class EnvironmentVariables {
   @IsString()
   @IsNotEmpty()
   DB_DATABASE!: string;
+  @IsString() @IsNotEmpty() JWT_SECRET!: string;
+  @IsInt() @Min(1) ACCESS_TOKEN_TTL_MINUTES!: number;
+  @IsInt() @Min(1) REFRESH_TOKEN_TTL_DAYS!: number;
+  @IsOptional() @IsString() @IsNotEmpty() ADMIN_EMAIL?: string;
+  @IsOptional() @IsString() @IsNotEmpty() ADMIN_PASSWORD?: string;
 }
 
 export function validate(

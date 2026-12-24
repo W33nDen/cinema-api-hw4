@@ -22,6 +22,10 @@ type PageBody = {
   limit: number;
 };
 type SeatBody = { row: number; seat: number; isBooked: boolean };
+type AuthTokens = { accessToken: string; refreshToken: string };
+type AuthBody = AuthTokens & { access_token?: string; refresh_token?: string };
+type UserBody = { id: string; email: string; role?: string };
+
 type BookingBody = IdBody & {
   showingId: string;
   totalPrice: number;
@@ -35,6 +39,46 @@ const nextDay = `${year}-01-16`;
 describe('Cinema API + PostgreSQL (e2e)', () => {
   let app: INestApplication<App>;
   let database: DataSource;
+  let admin: AuthTokens;
+  let owner: AuthTokens;
+
+  async function register(email: string, role = 'user'): Promise<UserBody> {
+    const response = await request(app.getHttpServer())
+      .post('/auth/register')
+      .send({ email, password: 'Strong-password-123!', role })
+      .expect(201);
+    const body = response.body as UserBody;
+    expect(typeof body.id).toBe('string');
+    expect(body.email).toBe(email);
+    expect(body).not.toHaveProperty('accessToken');
+    expect(body).not.toHaveProperty('refreshToken');
+    return body;
+  }
+
+  async function login(email: string): Promise<AuthTokens> {
+    const response = await request(app.getHttpServer())
+      .post('/auth/login')
+      .send({ email, password: 'Strong-password-123!' })
+      .expect(200);
+    const body = response.body as AuthBody;
+    return {
+      accessToken: body.accessToken ?? body.access_token ?? '',
+      refreshToken: body.refreshToken ?? body.refresh_token ?? '',
+    };
+  }
+
+  async function setupAuth() {
+    const suffix = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const adminEmail = `admin-${suffix}@example.test`;
+    await register(adminEmail, 'user');
+    await database.query('UPDATE users SET role = $1 WHERE email = $2', [
+      'admin',
+      adminEmail,
+    ]);
+    admin = await login(adminEmail);
+    await register(`owner-${suffix}@example.test`);
+    owner = await login(`owner-${suffix}@example.test`);
+  }
 
   async function startApp() {
     const moduleRef = await Test.createTestingModule({
@@ -51,6 +95,17 @@ describe('Cinema API + PostgreSQL (e2e)', () => {
       }),
     );
     instance.useGlobalFilters(new HttpExceptionFilter());
+    const swaggerConfig = new DocumentBuilder()
+      .setTitle('Cinema API')
+      .setDescription(
+        'Розклад сеансів із пагінацією та транзакційне бронювання місць (PostgreSQL + TypeORM)',
+      )
+      .setVersion('2.0')
+      .addBearerAuth()
+      .build();
+    SwaggerModule.setup('docs', instance, () =>
+      SwaggerModule.createDocument(instance, swaggerConfig),
+    );
     await instance.init();
     return instance;
   }
@@ -59,18 +114,27 @@ describe('Cinema API + PostgreSQL (e2e)', () => {
     if (!String(database.options.database).endsWith('_test')) {
       throw new Error('Refusing to truncate a database not ending in _test');
     }
-    await database.query(
-      'TRUNCATE TABLE booking_seats, bookings, showings, halls, films CASCADE',
+    const tables = await database.query<{ tablename: string }[]>(
+      `SELECT tablename FROM pg_tables
+       WHERE schemaname = 'public' AND tablename NOT IN ('migrations', 'typeorm_metadata')`,
     );
+    if (tables.length) {
+      const names = tables
+        .map(({ tablename }) => `"${tablename.replaceAll('"', '""')}"`)
+        .join(', ');
+      await database.query(`TRUNCATE TABLE ${names} RESTART IDENTITY CASCADE`);
+    }
   }
 
   async function catalog() {
     const film = await request(app.getHttpServer())
       .post('/films')
+      .set('Authorization', `Bearer ${admin.accessToken}`)
       .send({ title: 'Земля', durationMinutes: 75, releaseYear: 1930 })
       .expect(201);
     const hall = await request(app.getHttpServer())
       .post('/halls')
+      .set('Authorization', `Bearer ${admin.accessToken}`)
       .send({ name: 'Зал 1', rows: 3, seatsPerRow: 5 })
       .expect(201);
     return {
@@ -85,6 +149,7 @@ describe('Cinema API + PostgreSQL (e2e)', () => {
   ) {
     const response = await request(app.getHttpServer())
       .post('/showings')
+      .set('Authorization', `Bearer ${admin.accessToken}`)
       .send({ ...ids, startsAt, price: 12500 })
       .expect(201);
     return response.body as ShowingBody;
@@ -104,7 +169,10 @@ describe('Cinema API + PostgreSQL (e2e)', () => {
     // Create the test schema only through the same migrations used in production.
     await database.runMigrations();
   });
-  beforeEach(clearDatabase);
+  beforeEach(async () => {
+    await clearDatabase();
+    await setupAuth();
+  });
   afterAll(async () => {
     if (database?.isInitialized) await clearDatabase();
     await app?.close();
@@ -116,6 +184,7 @@ describe('Cinema API + PostgreSQL (e2e)', () => {
     await request(app.getHttpServer()).get(`/films/${filmId}`).expect(200);
     await request(app.getHttpServer())
       .patch(`/films/${filmId}`)
+      .set('Authorization', `Bearer ${admin.accessToken}`)
       .send({ durationMinutes: 80 })
       .expect(200)
       .expect(({ body }: { body: { durationMinutes: number } }) => {
@@ -128,10 +197,17 @@ describe('Cinema API + PostgreSQL (e2e)', () => {
     expect((hall.body as { seats: SeatBody[] }).seats).toHaveLength(15);
     await request(app.getHttpServer())
       .post('/halls')
+      .set('Authorization', `Bearer ${admin.accessToken}`)
       .send({ name: '  зал 1  ', rows: 2, seatsPerRow: 2 })
       .expect(409);
-    await request(app.getHttpServer()).delete(`/films/${filmId}`).expect(204);
-    await request(app.getHttpServer()).delete(`/halls/${hallId}`).expect(204);
+    await request(app.getHttpServer())
+      .delete(`/films/${filmId}`)
+      .set('Authorization', `Bearer ${admin.accessToken}`)
+      .expect(204);
+    await request(app.getHttpServer())
+      .delete(`/halls/${hallId}`)
+      .set('Authorization', `Bearer ${admin.accessToken}`)
+      .expect(204);
     await request(app.getHttpServer()).get(`/films/${filmId}`).expect(404);
     await request(app.getHttpServer()).get(`/halls/${hallId}`).expect(404);
   });
@@ -139,6 +215,7 @@ describe('Cinema API + PostgreSQL (e2e)', () => {
   it('rejects missing/invalid data with the unified error format', async () => {
     const response = await request(app.getHttpServer())
       .post('/films')
+      .set('Authorization', `Bearer ${admin.accessToken}`)
       .send({ title: 'Фільм', durationMinutes: '75', unexpected: true })
       .expect(400);
     expect(response.body).toMatchObject({
@@ -150,6 +227,7 @@ describe('Cinema API + PostgreSQL (e2e)', () => {
     });
     await request(app.getHttpServer())
       .post('/films')
+      .set('Authorization', `Bearer ${admin.accessToken}`)
       .send({
         title: 'Фільм',
         durationMinutes: 2_147_483_648,
@@ -160,9 +238,11 @@ describe('Cinema API + PostgreSQL (e2e)', () => {
     await request(app.getHttpServer()).get(`/films/${unknownId}`).expect(404);
     await request(app.getHttpServer())
       .delete(`/halls/${unknownId}`)
+      .set('Authorization', `Bearer ${admin.accessToken}`)
       .expect(404);
     await request(app.getHttpServer())
       .delete(`/bookings/${unknownId}`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
       .expect(404);
   });
 
@@ -179,10 +259,17 @@ describe('Cinema API + PostgreSQL (e2e)', () => {
     await request(app.getHttpServer())
       .get(`/showings/${showing.id}`)
       .expect(200);
-    await request(app.getHttpServer()).delete(`/films/${filmId}`).expect(409);
-    await request(app.getHttpServer()).delete(`/halls/${hallId}`).expect(409);
+    await request(app.getHttpServer())
+      .delete(`/films/${filmId}`)
+      .set('Authorization', `Bearer ${admin.accessToken}`)
+      .expect(409);
+    await request(app.getHttpServer())
+      .delete(`/halls/${hallId}`)
+      .set('Authorization', `Bearer ${admin.accessToken}`)
+      .expect(409);
     await request(app.getHttpServer())
       .post('/showings')
+      .set('Authorization', `Bearer ${admin.accessToken}`)
       .send({
         filmId: unknownId,
         hallId,
@@ -192,6 +279,7 @@ describe('Cinema API + PostgreSQL (e2e)', () => {
       .expect(400);
     await request(app.getHttpServer())
       .post('/showings')
+      .set('Authorization', `Bearer ${admin.accessToken}`)
       .send({
         filmId,
         hallId: unknownId,
@@ -201,6 +289,7 @@ describe('Cinema API + PostgreSQL (e2e)', () => {
       .expect(400);
     await request(app.getHttpServer())
       .post('/showings')
+      .set('Authorization', `Bearer ${admin.accessToken}`)
       .send({ filmId, hallId, startsAt: '2020-01-01T00:00:00Z', price: 100 })
       .expect(400);
   });
@@ -213,6 +302,7 @@ describe('Cinema API + PostgreSQL (e2e)', () => {
     const d = await createShowing(ids, `${nextDay}T01:00:00+03:00`);
     const other = await request(app.getHttpServer())
       .post('/films')
+      .set('Authorization', `Bearer ${admin.accessToken}`)
       .send({
         title: 'Тіні забутих предків',
         durationMinutes: 97,
@@ -300,6 +390,7 @@ describe('Cinema API + PostgreSQL (e2e)', () => {
     const { showing } = await fixture();
     const bookingResponse = await request(app.getHttpServer())
       .post(`/showings/${showing.id}/bookings`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
       .send({
         seats: [
           { row: 1, seat: 1 },
@@ -313,14 +404,19 @@ describe('Cinema API + PostgreSQL (e2e)', () => {
       { row: 1, seat: 1 },
       { row: 1, seat: 2 },
     ]);
-    const all = await request(app.getHttpServer()).get('/bookings').expect(200);
+    const all = await request(app.getHttpServer())
+      .get('/bookings')
+      .set('Authorization', `Bearer ${admin.accessToken}`)
+      .expect(200);
     expect(all.body).toHaveLength(1);
     const list = await request(app.getHttpServer())
       .get(`/showings/${showing.id}/bookings`)
+      .set('Authorization', `Bearer ${admin.accessToken}`)
       .expect(200);
     expect(list.body).toHaveLength(1);
     await request(app.getHttpServer())
       .delete(`/bookings/${booking.id}`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
       .expect(204);
     const seatRows = await database.query<unknown[]>(
       'SELECT id FROM booking_seats WHERE booking_id = $1',
@@ -333,6 +429,7 @@ describe('Cinema API + PostgreSQL (e2e)', () => {
     expect((map.body as SeatBody[]).every((seat) => !seat.isBooked)).toBe(true);
     await request(app.getHttpServer())
       .post(`/showings/${showing.id}/bookings`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
       .send({ seats: [{ row: 1, seat: 1 }] })
       .expect(201);
   });
@@ -341,10 +438,12 @@ describe('Cinema API + PostgreSQL (e2e)', () => {
     const { showing } = await fixture();
     await request(app.getHttpServer())
       .post(`/showings/${showing.id}/bookings`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
       .send({ seats: [{ row: 1, seat: 2 }] })
       .expect(201);
     const conflict = await request(app.getHttpServer())
       .post(`/showings/${showing.id}/bookings`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
       .send({
         seats: [
           { row: 1, seat: 3 },
@@ -376,6 +475,7 @@ describe('Cinema API + PostgreSQL (e2e)', () => {
       [2, 3].map((seat) =>
         request(app.getHttpServer())
           .post(`/showings/${showing.id}/bookings`)
+          .set('Authorization', `Bearer ${owner.accessToken}`)
           .send({
             seats: [
               { row: 2, seat: 1 },
@@ -409,11 +509,13 @@ describe('Cinema API + PostgreSQL (e2e)', () => {
     ]) {
       await request(app.getHttpServer())
         .post(`/showings/${showing.id}/bookings`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
         .send({ seats })
         .expect(400);
     }
     await request(app.getHttpServer())
       .post(`/showings/${unknownId}/bookings`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
       .send({ seats: [{ row: 1, seat: 1 }] })
       .expect(404);
     await request(app.getHttpServer())
@@ -421,6 +523,7 @@ describe('Cinema API + PostgreSQL (e2e)', () => {
       .expect(404);
     await request(app.getHttpServer())
       .get(`/showings/${unknownId}/bookings`)
+      .set('Authorization', `Bearer ${admin.accessToken}`)
       .expect(404);
   });
 

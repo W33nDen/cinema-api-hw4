@@ -7,9 +7,14 @@ import {
   ApiOperation,
   ApiParam,
   ApiTags,
+  ApiBearerAuth,
+  ApiForbiddenResponse,
+  ApiResponse,
 } from '@nestjs/swagger';
 import { parseUuidPipe } from '../common/pipes/parse-uuid.pipe';
 import { ErrorResponseDto } from '../common/dto/error-response.dto';
+import { Public } from '../auth/decorators/public.decorator';
+import { Roles } from '../auth/decorators/roles.decorator';
 import { CreateShowingDto } from './dto/create-showing.dto';
 import { FindShowingsQueryDto } from './dto/find-showings-query.dto';
 import { ShowingView } from './entities/showing.entity';
@@ -21,8 +26,12 @@ import { ShowingsService } from './showings.service';
 export class ShowingsController {
   constructor(private readonly showingsService: ShowingsService) {}
 
+  @Roles('admin')
+  @ApiBearerAuth()
   @Post()
   @ApiOperation({ summary: 'Запланувати сеанс' })
+  @ApiResponse({ status: 401, description: 'Потрібна автентифікація' })
+  @ApiForbiddenResponse({ description: 'Потрібна роль адміністратора' })
   @ApiCreatedResponse({ type: ShowingView, description: 'Сеанс створено' })
   @ApiBadRequestResponse({
     type: ErrorResponseDto,
@@ -33,6 +42,7 @@ export class ShowingsController {
     return this.showingsService.create(createShowingDto);
   }
 
+  @Public()
   @Get()
   @ApiOperation({
     summary: 'Розклад сеансів',
@@ -48,6 +58,7 @@ export class ShowingsController {
     return this.showingsService.findAll(query);
   }
 
+  @Public()
   @Get(':id')
   @ApiOperation({ summary: 'Сеанс за id' })
   @ApiParam({ name: 'id', format: 'uuid' })

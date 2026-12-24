@@ -29,6 +29,7 @@ async function bootstrap() {
       'Розклад сеансів із пагінацією та транзакційне бронювання місць (PostgreSQL + TypeORM)',
     )
     .setVersion('2.0')
+    .addBearerAuth()
     .build();
 
   const documentFactory = () => SwaggerModule.createDocument(app, config);

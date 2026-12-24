@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
 import {
@@ -19,6 +20,7 @@ import { Booking } from './entities/booking.entity';
 
 const showingId = '11111111-1111-4111-8111-111111111111';
 const bookingId = '22222222-2222-4222-8222-222222222222';
+const userId = '44444444-4444-4444-8444-444444444444';
 
 describe('BookingsService', () => {
   let service: BookingsService;
@@ -26,6 +28,8 @@ describe('BookingsService', () => {
   let findShowing: jest.Mock;
   let insertSeats: jest.Mock;
   let saveBooking: jest.Mock;
+  let findBooking: jest.Mock;
+  let deleteBooking: jest.Mock;
   let transaction: jest.Mock;
   let getRepository: jest.Mock;
 
@@ -56,6 +60,12 @@ describe('BookingsService', () => {
         Object.assign(new BookingEntity(), dto),
       save: saveBooking,
     };
+    findBooking = jest.fn(() =>
+      Promise.resolve(
+        Object.assign(new BookingEntity(), { id: bookingId, userId }),
+      ),
+    );
+    deleteBooking = jest.fn(() => Promise.resolve());
     insertSeats = jest.fn(() =>
       Promise.resolve({ identifiers: [], generatedMaps: [], raw: [] }),
     );
@@ -88,15 +98,23 @@ describe('BookingsService', () => {
       {} as Repository<BookingSeatEntity>,
       {} as Repository<ShowingEntity>,
     );
+    (service as unknown as { bookings: Repository<BookingEntity> }).bookings = {
+      findOneBy: findBooking,
+      delete: deleteBooking,
+    } as unknown as Repository<BookingEntity>;
   });
 
   it('uses transaction-scoped repositories and computes price × seat count', async () => {
-    const booking = await service.create(showingId, {
-      seats: [
-        { row: 1, seat: 1 },
-        { row: 1, seat: 2 },
-      ],
-    });
+    const booking = await service.create(
+      showingId,
+      {
+        seats: [
+          { row: 1, seat: 1 },
+          { row: 1, seat: 2 },
+        ],
+      },
+      userId,
+    );
     expect(transaction).toHaveBeenCalledTimes(1);
     expect(getRepository).toHaveBeenCalledWith(BookingEntity);
     expect(getRepository).toHaveBeenCalledWith(BookingSeatEntity);
@@ -115,7 +133,7 @@ describe('BookingsService', () => {
 
   it('rejects seats outside the hall before any booking write', async () => {
     await expect(
-      service.create(showingId, { seats: [{ row: 4, seat: 1 }] }),
+      service.create(showingId, { seats: [{ row: 4, seat: 1 }] }, userId),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(saveBooking).not.toHaveBeenCalled();
     expect(insertSeats).not.toHaveBeenCalled();
@@ -124,7 +142,7 @@ describe('BookingsService', () => {
   it('rejects missing showings before writing', async () => {
     showing = null;
     await expect(
-      service.create(showingId, { seats: [{ row: 1, seat: 1 }] }),
+      service.create(showingId, { seats: [{ row: 1, seat: 1 }] }, userId),
     ).rejects.toBeInstanceOf(NotFoundException);
     expect(saveBooking).not.toHaveBeenCalled();
   });
@@ -132,12 +150,16 @@ describe('BookingsService', () => {
   it('guards the PostgreSQL integer range for calculated totalPrice', async () => {
     if (showing) showing.price = 2_147_483_647;
     await expect(
-      service.create(showingId, {
-        seats: [
-          { row: 1, seat: 1 },
-          { row: 1, seat: 2 },
-        ],
-      }),
+      service.create(
+        showingId,
+        {
+          seats: [
+            { row: 1, seat: 1 },
+            { row: 1, seat: 2 },
+          ],
+        },
+        userId,
+      ),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(saveBooking).not.toHaveBeenCalled();
   });
@@ -151,7 +173,7 @@ describe('BookingsService', () => {
       new QueryFailedError('INSERT', [], driverError),
     );
     await expect(
-      service.create(showingId, { seats: [{ row: 1, seat: 1 }] }),
+      service.create(showingId, { seats: [{ row: 1, seat: 1 }] }, userId),
     ).rejects.toEqual(
       new ConflictException('Одне або кілька місць уже заброньовані'),
     );
@@ -161,7 +183,27 @@ describe('BookingsService', () => {
     const error = new Error('Connection interrupted');
     insertSeats.mockRejectedValueOnce(error);
     await expect(
-      service.create(showingId, { seats: [{ row: 1, seat: 1 }] }),
+      service.create(showingId, { seats: [{ row: 1, seat: 1 }] }, userId),
     ).rejects.toBe(error);
+  });
+
+  it('requires an explicit user and enforces booking ownership on removal', async () => {
+    await expect(
+      service.remove(bookingId, { id: userId, role: 'user' }),
+    ).resolves.toBeUndefined();
+    expect(deleteBooking).toHaveBeenCalledWith(bookingId);
+
+    await expect(
+      service.remove(bookingId, {
+        id: '55555555-5555-4555-8555-555555555555',
+        role: 'user',
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(
+      service.remove(bookingId, {
+        id: '55555555-5555-4555-8555-555555555555',
+        role: 'admin',
+      }),
+    ).resolves.toBeUndefined();
   });
 });

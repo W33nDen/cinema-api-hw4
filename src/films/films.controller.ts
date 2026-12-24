@@ -19,9 +19,14 @@ import {
   ApiOperation,
   ApiParam,
   ApiTags,
+  ApiBearerAuth,
+  ApiForbiddenResponse,
+  ApiResponse,
 } from '@nestjs/swagger';
 import { parseUuidPipe } from '../common/pipes/parse-uuid.pipe';
 import { ErrorResponseDto } from '../common/dto/error-response.dto';
+import { Public } from '../auth/decorators/public.decorator';
+import { Roles } from '../auth/decorators/roles.decorator';
 import { CreateFilmDto } from './dto/create-film.dto';
 import { UpdateFilmDto } from './dto/update-film.dto';
 import { Film } from './entities/film.entity';
@@ -32,8 +37,12 @@ import { FilmsService } from './films.service';
 export class FilmsController {
   constructor(private readonly filmsService: FilmsService) {}
 
+  @Roles('admin')
+  @ApiBearerAuth()
   @Post()
   @ApiOperation({ summary: 'Створити фільм' })
+  @ApiResponse({ status: 401, description: 'Потрібна автентифікація' })
+  @ApiForbiddenResponse({ description: 'Потрібна роль адміністратора' })
   @ApiCreatedResponse({ type: Film, description: 'Фільм створено' })
   @ApiBadRequestResponse({
     type: ErrorResponseDto,
@@ -43,6 +52,7 @@ export class FilmsController {
     return this.filmsService.create(createFilmDto);
   }
 
+  @Public()
   @Get()
   @ApiOperation({ summary: 'Список фільмів' })
   @ApiOkResponse({ type: [Film] })
@@ -50,6 +60,7 @@ export class FilmsController {
     return this.filmsService.findAll();
   }
 
+  @Public()
   @Get(':id')
   @ApiOperation({ summary: 'Фільм за id' })
   @ApiParam({ name: 'id', format: 'uuid' })
@@ -66,8 +77,12 @@ export class FilmsController {
     return this.filmsService.findOne(id);
   }
 
+  @Roles('admin')
+  @ApiBearerAuth()
   @Patch(':id')
   @ApiOperation({ summary: 'Оновити фільм (будь-яка підмножина полів)' })
+  @ApiResponse({ status: 401, description: 'Потрібна автентифікація' })
+  @ApiForbiddenResponse({ description: 'Потрібна роль адміністратора' })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiOkResponse({ type: Film, description: 'Оновлений фільм' })
   @ApiBadRequestResponse({
@@ -85,9 +100,13 @@ export class FilmsController {
     return this.filmsService.update(id, updateFilmDto);
   }
 
+  @Roles('admin')
+  @ApiBearerAuth()
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Видалити фільм' })
+  @ApiResponse({ status: 401, description: 'Потрібна автентифікація' })
+  @ApiForbiddenResponse({ description: 'Потрібна роль адміністратора' })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiNoContentResponse({ description: 'Фільм видалено, тіло порожнє' })
   @ApiBadRequestResponse({

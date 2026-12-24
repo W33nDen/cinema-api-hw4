@@ -1,10 +1,18 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { ArrayNotEmpty, IsArray, ValidateNested } from 'class-validator';
+import {
+  ArrayNotEmpty,
+  IsArray,
+  IsEmpty,
+  ValidateNested,
+} from 'class-validator';
 import { IsUniqueSeats } from '../../common/validators/is-unique-seats.validator';
 import { SeatDto } from './seat.dto';
 
 export class CreateBookingDto {
+  @IsEmpty({ message: 'userId задається лише сервером' })
+  userId?: never;
+
   @ApiProperty({
     type: [SeatDto],
     minItems: 1,

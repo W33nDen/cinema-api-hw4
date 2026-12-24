@@ -5,6 +5,8 @@ import { DatabaseModule } from './database/database.module';
 import { FilmsModule } from './films/films.module';
 import { HallsModule } from './halls/halls.module';
 import { ShowingsModule } from './showings/showings.module';
+import { AuthModule } from './auth/auth.module';
+import { UsersModule } from './users/users.module';
 import { BookingsModule } from './bookings/bookings.module';
 
 @Module({
@@ -15,6 +17,8 @@ import { BookingsModule } from './bookings/bookings.module';
     HallsModule,
     ShowingsModule,
     BookingsModule,
+    AuthModule,
+    UsersModule,
   ],
 })
 export class AppModule {}
