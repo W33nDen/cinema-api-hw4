@@ -112,7 +112,8 @@ async function seed(): Promise<void> {
       const userRows = await manager.query<{ id: string }[]>(
         `INSERT INTO users (email, password_hash, role)
          VALUES ($1, $2, 'admin')
-         ON CONFLICT (email) DO UPDATE SET role = 'admin'
+         ON CONFLICT (email) DO UPDATE
+         SET role = 'admin', password_hash = EXCLUDED.password_hash
          RETURNING id`,
         [ADMIN_EMAIL, passwordHash],
       );

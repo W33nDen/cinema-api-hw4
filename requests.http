@@ -80,12 +80,12 @@ Content-Type: application/json
 {"email":"{{adminEmail}}","password":"wrong-password-8"}
 
 ### 12. Register user with role ignored
-# Expected: 201; role=admin is accepted but registration still creates a user.
+# Expected: 201; even role=superadmin is accepted but registration assigns user.
 # @name registerUser
 POST {{baseUrl}}/auth/register
 Content-Type: application/json
 
-{"email":"rest-user-{{$timestamp}}@example.test","password":"a-long-user-password","role":"admin"}
+{"email":"rest-user-{{$timestamp}}@example.test","password":"a-long-user-password","role":"superadmin"}
 
 ### 13. Duplicate registration using captured response email
 # Expected: 409.

@@ -1,17 +1,14 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import {
-  IsEmail,
-  IsOptional,
-  IsString,
-  MinLength,
-  IsIn,
-} from 'class-validator';
+import { IsEmail, IsOptional, IsString, MinLength } from 'class-validator';
 export class RegisterDto {
   @ApiProperty() @IsEmail() email!: string;
   @ApiProperty({ minLength: 8 }) @IsString() @MinLength(8) password!: string;
   // Accepted for compatibility but deliberately ignored; registrations are always user role.
-  @ApiPropertyOptional({ enum: ['user', 'admin'] })
+  @ApiPropertyOptional({
+    type: String,
+    description: 'Ignored; new accounts always receive the user role.',
+  })
   @IsOptional()
-  @IsIn(['user', 'admin'])
-  role?: 'user' | 'admin';
+  @IsString()
+  role?: string;
 }

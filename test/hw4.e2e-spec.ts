@@ -17,9 +17,13 @@ type AuthResponse = Tokens & {
 };
 type ErrorResponse = { message: string };
 type RegistrationResponse = { user?: User; role?: string };
+type SwaggerOperation = {
+  security?: unknown[];
+  responses?: Record<string, unknown>;
+};
 type SwaggerResponse = {
   components?: { securitySchemes?: Record<string, unknown> };
-  paths?: Record<string, { get?: { security?: unknown[] } }>;
+  paths?: Record<string, Record<string, SwaggerOperation | undefined>>;
 };
 type IdBody = { id: string };
 type Showing = IdBody;
@@ -196,12 +200,12 @@ describe('Homework 4 authentication, authorization and ownership (e2e)', () => {
     const email = unique('register');
     const response = await request(app.getHttpServer())
       .post('/auth/register')
-      .send({ email, password, role: 'admin' })
+      .send({ email, password, role: 'superadmin' })
       .expect(201);
     expect(response.body).not.toHaveProperty('password');
     expect(JSON.stringify(response.body)).not.toMatch(/password|hash/i);
     const registration = response.body as RegistrationResponse;
-    expect(registration.user?.role ?? registration.role).not.toBe('admin');
+    expect(registration.user?.role ?? registration.role).toBe('user');
     await request(app.getHttpServer())
       .post('/auth/register')
       .send({ email, password })
@@ -353,6 +357,11 @@ describe('Homework 4 authentication, authorization and ownership (e2e)', () => {
     const first = { ...firstUser, ...(await login(firstUser.email)) };
     const second = { ...secondUser, ...(await login(secondUser.email)) };
     const showing = await catalog(adminTokens.accessToken);
+    await request(app.getHttpServer())
+      .post('/showings/00000000-0000-4000-8000-000000000000/bookings')
+      .set('Authorization', `Bearer ${first.accessToken}`)
+      .send({ seats: [{ row: 1, seat: 1 }] })
+      .expect(404);
     const create = (
       token: string,
       seat: number,
@@ -401,6 +410,26 @@ describe('Homework 4 authentication, authorization and ownership (e2e)', () => {
       .expect(204);
   });
 
+  it('returns 401 when a valid access token belongs to a deleted booking user', async () => {
+    const adminEmail = unique('stale-token-admin');
+    await register(adminEmail);
+    await promote(adminEmail);
+    const adminTokens = await login(adminEmail);
+    const showing = await catalog(adminTokens.accessToken);
+    const deletedUser = await register();
+    const deletedUserTokens = await login(deletedUser.email);
+    await database.query('DELETE FROM users WHERE id = $1', [deletedUser.id]);
+
+    const response = await request(app.getHttpServer())
+      .post(`/showings/${showing.id}/bookings`)
+      .set('Authorization', `Bearer ${deletedUserTokens.accessToken}`)
+      .send({ seats: [{ row: 1, seat: 1 }] })
+      .expect(401);
+    expect(JSON.stringify(response.body)).not.toMatch(
+      /FK_bookings_user|23503|SQL/i,
+    );
+  });
+
   it('rejects PATCH null and documents Bearer security in Swagger', async () => {
     const adminEmail = unique('patch-admin');
     await register(adminEmail);
@@ -427,14 +456,28 @@ describe('Homework 4 authentication, authorization and ownership (e2e)', () => {
       swagger.components?.securitySchemes?.bearer ??
         swagger.components?.securitySchemes?.Bearer,
     ).toBeDefined();
-    const security = swagger.paths?.['/auth/me']?.get?.security;
-    expect(
-      security?.some(
+    const hasBearerSecurity = (operation?: SwaggerOperation) =>
+      operation?.security?.some(
         (item) =>
           typeof item === 'object' &&
           item !== null &&
           Object.hasOwn(item, 'bearer'),
-      ),
-    ).toBe(true);
+      ) === true;
+    const logout = swagger.paths?.['/auth/logout']?.post;
+    expect(hasBearerSecurity(swagger.paths?.['/auth/me']?.get)).toBe(true);
+    expect(hasBearerSecurity(logout)).toBe(true);
+    expect(logout?.responses).toHaveProperty('401');
+    expect(logout?.responses).toHaveProperty('404');
+    expect(logout?.responses).not.toHaveProperty('403');
+    expect(swagger.paths?.['/auth/register']?.post?.responses).toHaveProperty(
+      '400',
+    );
+    expect(
+      swagger.paths?.['/showings/{id}/seats']?.get?.security,
+    ).toBeUndefined();
+    const createBooking = swagger.paths?.['/showings/{id}/bookings']?.post;
+    expect(hasBearerSecurity(createBooking)).toBe(true);
+    expect(createBooking?.responses).toHaveProperty('400');
+    expect(createBooking?.responses).toHaveProperty('404');
   });
 });

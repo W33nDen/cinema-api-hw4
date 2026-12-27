@@ -32,11 +32,11 @@ import { BookingsService } from './bookings.service';
 import { CreateBookingDto } from './dto/create-booking.dto';
 import { Booking, SeatStatus } from './entities/booking.entity';
 @ApiTags('bookings')
-@ApiBearerAuth()
 @Controller()
 export class BookingsController {
   constructor(private readonly bookingsService: BookingsService) {}
   @Get('bookings')
+  @ApiBearerAuth()
   @Roles('admin')
   @ApiOperation({ summary: 'Усі бронювання (адміністратор)' })
   @ApiOkResponse({ type: [Booking] })
@@ -57,12 +57,15 @@ export class BookingsController {
     return this.bookingsService.getSeatMap(id);
   }
   @Post('showings/:id/bookings')
+  @ApiBearerAuth()
   @ApiOperation({
     summary: 'Забронювати місця від імені поточного користувача',
   })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiCreatedResponse({ type: Booking })
+  @ApiBadRequestResponse({ type: ErrorResponseDto })
   @ApiResponse({ status: 401, description: 'Потрібна автентифікація' })
+  @ApiNotFoundResponse({ type: ErrorResponseDto })
   @ApiConflictResponse({ type: ErrorResponseDto })
   create(
     @Param('id', parseUuidPipe) id: string,
@@ -72,6 +75,7 @@ export class BookingsController {
     return this.bookingsService.create(id, dto, user.id);
   }
   @Get('showings/:id/bookings')
+  @ApiBearerAuth()
   @Roles('admin')
   @ApiOperation({ summary: 'Бронювання сеансу (адміністратор)' })
   @ApiParam({ name: 'id', format: 'uuid' })
@@ -82,6 +86,7 @@ export class BookingsController {
     return this.bookingsService.findByShowing(id);
   }
   @Get('bookings/my')
+  @ApiBearerAuth()
   @ApiOperation({ summary: 'Мої бронювання з деталями сеансів' })
   @ApiOkResponse({ type: [Booking] })
   @ApiResponse({ status: 401, description: 'Потрібна автентифікація' })
@@ -89,6 +94,7 @@ export class BookingsController {
     return this.bookingsService.findMine(user.id);
   }
   @Delete('bookings/:id')
+  @ApiBearerAuth()
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
     summary: 'Скасувати власне бронювання (адміністратор може будь-яке)',

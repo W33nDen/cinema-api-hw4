@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, QueryFailedError, Repository } from 'typeorm';
@@ -102,13 +103,22 @@ export class BookingsService {
         booking.showing = showing;
         return this.toView(booking);
       });
-    } catch (error) {
+    } catch (error: unknown) {
+      if (!(error instanceof QueryFailedError)) throw error;
+      const pgError = error.driverError as {
+        code?: string;
+        constraint?: string;
+      };
       if (
-        error instanceof QueryFailedError &&
-        (error.driverError as { code?: string; constraint?: string }).code ===
-          '23505' &&
-        (error.driverError as { constraint?: string }).constraint ===
-          'uq_booking_seats_showing_row_seat'
+        pgError.code === '23503' &&
+        ['FK_bookings_user_id', 'FK_bookings_user'].includes(
+          pgError.constraint ?? '',
+        )
+      )
+        throw new UnauthorizedException();
+      if (
+        pgError.code === '23505' &&
+        pgError.constraint === 'uq_booking_seats_showing_row_seat'
       )
         throw new ConflictException('Одне або кілька місць уже заброньовані');
       throw error;

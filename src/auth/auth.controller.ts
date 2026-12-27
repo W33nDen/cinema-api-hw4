@@ -7,10 +7,11 @@ import {
   Post,
 } from '@nestjs/common';
 import {
+  ApiBadRequestResponse,
   ApiBearerAuth,
   ApiConflictResponse,
   ApiCreatedResponse,
-  ApiForbiddenResponse,
+  ApiNotFoundResponse,
   ApiNoContentResponse,
   ApiOkResponse,
   ApiTags,
@@ -34,6 +35,7 @@ export class AuthController {
   @Post('register')
   @HttpCode(HttpStatus.CREATED)
   @ApiCreatedResponse({ type: AuthUserResponseDto })
+  @ApiBadRequestResponse()
   @ApiConflictResponse()
   register(@Body() dto: RegisterDto): Promise<AuthUserResponseDto> {
     return this.auth.register(dto);
@@ -59,7 +61,7 @@ export class AuthController {
 
   @ApiBearerAuth()
   @ApiUnauthorizedResponse()
-  @ApiForbiddenResponse()
+  @ApiNotFoundResponse()
   @Post('logout')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiNoContentResponse()

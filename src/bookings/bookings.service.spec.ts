@@ -3,6 +3,7 @@ import {
   ConflictException,
   ForbiddenException,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import {
   DataSource,
@@ -178,6 +179,23 @@ describe('BookingsService', () => {
       new ConflictException('Одне або кілька місць уже заброньовані'),
     );
   });
+
+  it.each(['FK_bookings_user_id', 'FK_bookings_user'])(
+    'maps stale-user foreign key %s to 401',
+    async (constraint) => {
+      const driverError = Object.assign(new Error('foreign key violation'), {
+        code: '23503',
+        constraint,
+      });
+      saveBooking.mockRejectedValueOnce(
+        new QueryFailedError('INSERT', [], driverError),
+      );
+      await expect(
+        service.create(showingId, { seats: [{ row: 1, seat: 1 }] }, userId),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+      expect(insertSeats).not.toHaveBeenCalled();
+    },
+  );
 
   it('does not disguise unrelated database failures as a seat conflict', async () => {
     const error = new Error('Connection interrupted');
